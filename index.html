@@ -1,0 +1,331 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#000000">
+<title>Bitcoin-Uhr</title>
+<style>
+/* Bitcoin-Uhr für den Dauerbetrieb (Echo Show, altes Tablet, Handy).
+   Lädt Kurse direkt im Browser: CoinGecko (Fallback Binance), Blockhöhe/Gebühr von mempool.space.
+   Oben >= 56 % großer BTC-Kurs, darunter Netzwerkdaten, unten wechselnde Top-Coins. */
+:root{--bg:#000;--ink:#fff;--muted:#8a8f98;--dim:#4a4f58;--line:#22262f;--orange:#f7931a;--up:#26a69a;--down:#ef5350;--pad:4vw}
+*{box-sizing:border-box;margin:0;min-width:0}
+html,body{height:100%;background:var(--bg);color:var(--ink);overflow:hidden;
+  font-family:"Amazon Ember","Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;-webkit-font-smoothing:antialiased;cursor:default;user-select:none}
+#app{height:100vh;height:100dvh;display:flex;flex-direction:column}
+
+/* Oben: BTC */
+.top{position:relative;flex:0 0 56%;display:flex;flex-direction:column;padding:2.2vh var(--pad) 2vh}
+.spark-bg{position:absolute;left:0;right:0;bottom:0;height:42%;opacity:.22;pointer-events:none}
+.spark-bg svg,.tk-spark svg{width:100%;height:100%;display:block}
+.head{display:flex;align-items:center;gap:1.4vw;position:relative}
+.brand{color:var(--orange);font-weight:800;letter-spacing:.3em;font-size:clamp(14px,2.6vh,30px)}
+.pair{color:var(--muted);font-size:clamp(12px,2.2vh,24px);flex:1}
+.clock{font-weight:800;font-size:clamp(20px,5vh,56px);font-variant-numeric:tabular-nums}
+.price{flex:1;display:flex;align-items:center;justify-content:center;position:relative;
+  font-weight:900;line-height:1;white-space:nowrap;font-variant-numeric:tabular-nums;letter-spacing:-.01em;
+  font-size:min(26vh,13.5vw)}
+.sub{display:flex;justify-content:center;align-items:baseline;gap:1.6vw;position:relative;flex-wrap:wrap;
+  font-size:clamp(12px,2.6vh,28px);color:var(--muted);font-variant-numeric:tabular-nums}
+.chg{font-weight:800;font-size:clamp(16px,4vh,44px)}
+
+.rule{height:1px;background:var(--line);flex:none}
+
+/* Mitte: Netzwerk */
+.stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));padding:2vh var(--pad);flex:none;text-align:center}
+.lab{color:var(--muted);letter-spacing:.12em;font-size:clamp(10px,2vh,22px)}
+.val{font-weight:800;font-size:clamp(16px,4.4vh,48px);white-space:nowrap;font-variant-numeric:tabular-nums}
+
+/* Unten: Ticker */
+.ticker{flex:1;display:grid;grid-template-columns:30% 1fr auto;align-items:center;gap:3vw;padding:0 var(--pad);
+  transition:opacity .45s ease}
+.ticker.fade{opacity:0}
+.tk-rank{color:var(--muted);font-size:clamp(12px,2.4vh,26px);margin-right:.6em}
+.tk-sym{font-weight:800;font-size:clamp(22px,6.6vh,72px)}
+.tk-name{color:var(--muted);font-size:clamp(12px,2.4vh,26px);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tk-spark{height:9vh}
+.tk-right{text-align:right}
+.tk-price{font-weight:800;font-size:clamp(20px,5.8vh,64px);white-space:nowrap;font-variant-numeric:tabular-nums}
+.tk-chg{font-size:clamp(12px,2.8vh,30px);white-space:nowrap}
+
+.foot{display:flex;justify-content:space-between;align-items:center;padding:.6vh var(--pad) 1vh;color:var(--dim);
+  font-size:clamp(10px,1.7vh,18px);flex:none}
+.foot button{all:unset;cursor:pointer;color:var(--dim);padding:6px 10px;border-radius:6px;min-height:28px}
+.foot button:focus-visible{outline:2px solid var(--orange)}
+.dot{display:inline-block;width:.6em;height:.6em;border-radius:50%;background:var(--up);margin-right:.4em;vertical-align:middle}
+.dot.stale{background:var(--orange)}.dot.err{background:var(--down)}
+.up{color:var(--up)}.down{color:var(--down)}
+
+/* Einstellungen */
+#cfg{position:fixed;inset:0;background:rgba(0,0,0,.86);display:none;align-items:center;justify-content:center;z-index:5}
+#cfg.open{display:flex}
+.panel{background:#131722;border:1px solid #2a2e39;border-radius:14px;padding:28px;width:min(560px,92vw);font-size:18px}
+.panel h2{font-size:26px;margin-bottom:18px}
+.row{margin:16px 0}.row p{color:var(--muted);font-size:15px;margin-bottom:8px}
+.opts{display:flex;gap:8px;flex-wrap:wrap}
+.opts button,.close{font:inherit;color:#d1d4dc;background:#1e222d;border:1px solid #2a2e39;border-radius:8px;padding:10px 16px;min-height:44px;cursor:pointer}
+.opts button[aria-pressed=true]{background:#2962ff;border-color:#2962ff;color:#fff;font-weight:700}
+.close{margin-top:10px;width:100%}
+@media (prefers-reduced-motion:reduce){.ticker{transition:none}}
+@media (max-aspect-ratio:1/1){ /* Hochformat (Handy) */
+  .top{flex-basis:50%}
+  .price{font-size:17vw}
+  .stats{grid-template-columns:repeat(2,minmax(0,1fr));row-gap:1.6vh}
+  .val{font-size:6.4vw}.lab{font-size:3vw}
+  .ticker{grid-template-columns:minmax(0,1fr) auto;gap:4vw}.tk-spark{display:none}
+  .tk-sym{font-size:9vw}.tk-price{font-size:7.4vw}.tk-name,.tk-rank{font-size:3.4vw}.tk-chg{font-size:3.6vw}
+  .foot{flex-wrap:wrap;gap:4px}
+}
+</style>
+</head>
+<body>
+<div id="app">
+  <section class="top" id="top">
+    <div class="spark-bg" id="btcSpark"></div>
+    <div class="head">
+      <span class="brand">BITCOIN</span>
+      <span class="pair" id="pair">BTC/EUR</span>
+      <span class="clock" id="clock">--:--</span>
+    </div>
+    <div class="price" id="price">–</div>
+    <div class="sub"><span class="chg" id="chg"></span><span>24h</span><span id="range"></span></div>
+  </section>
+  <div class="rule"></div>
+  <section class="stats">
+    <div><div class="lab">BLOCKHÖHE</div><div class="val" id="height">–</div></div>
+    <div><div class="lab" id="satsLab">SATS PRO €</div><div class="val" id="sats">–</div></div>
+    <div><div class="lab">GEBÜHR</div><div class="val" id="fee">–</div></div>
+    <div><div class="lab">DATUM</div><div class="val" id="date">–</div></div>
+  </section>
+  <section class="ticker" id="ticker">
+    <div><div><span class="tk-rank" id="tkRank"></span><span class="tk-sym" id="tkSym"></span></div><div class="tk-name" id="tkName"></div></div>
+    <div class="tk-spark" id="tkSpark"></div>
+    <div class="tk-right"><div class="tk-price" id="tkPrice"></div><div class="tk-chg" id="tkChg"></div></div>
+  </section>
+  <div class="foot">
+    <span><span class="dot" id="dot"></span><span id="status">Lade Kurse …</span></span>
+    <span><button id="fsBtn" type="button">Vollbild</button><button id="cfgBtn" type="button">Einstellungen</button></span>
+  </div>
+</div>
+
+<div id="cfg" role="dialog" aria-modal="true" aria-labelledby="cfgTitle">
+  <div class="panel">
+    <h2 id="cfgTitle">Einstellungen</h2>
+    <div class="row"><p>Währung</p><div class="opts" data-key="cur"><button data-v="eur">Euro €</button><button data-v="usd">Dollar $</button></div></div>
+    <div class="row"><p>Krypto-Wechsel unten alle</p><div class="opts" data-key="t"><button data-v="4">4 s</button><button data-v="6">6 s</button><button data-v="10">10 s</button><button data-v="15">15 s</button></div></div>
+    <div class="row"><p>Anzahl Coins im Wechsel</p><div class="opts" data-key="n"><button data-v="10">10</button><button data-v="20">20</button><button data-v="30">30</button></div></div>
+    <p style="color:#787b86;font-size:14px">Tipp: Einstellungen lassen sich auch über die Adresse festlegen, z. B. <b>?cur=usd&amp;t=10</b> – praktisch als Lesezeichen.</p>
+    <button class="close" id="cfgClose" type="button">Schließen</button>
+  </div>
+</div>
+
+<script>
+{
+  // ---------- Einstellungen ----------
+  const DEF = { cur: 'eur', t: 6, n: 30 };
+  const KEY = 'bitcoinUhr.v1';
+  const store = {
+    get() { try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch (e) { return {}; } },
+    set(v) { try { localStorage.setItem(KEY, JSON.stringify(v)); } catch (e) { /* ohne Speicher weiter */ } },
+  };
+  const qs = new URLSearchParams(location.search);
+  const cfg = { ...DEF, ...store.get() };
+  if (qs.get('cur')) cfg.cur = qs.get('cur');
+  if (qs.get('t')) cfg.t = +qs.get('t');
+  if (qs.get('n')) cfg.n = +qs.get('n');
+  if (!['eur', 'usd'].includes(cfg.cur)) cfg.cur = 'eur';
+  if (![4, 6, 10, 15].includes(+cfg.t)) cfg.t = 6;
+  if (![10, 20, 30].includes(+cfg.n)) cfg.n = 30;
+
+  const SIGN = { eur: '€', usd: '$' };
+  const EXCLUDE = new Set(['USDT','USDC','DAI','FDUSD','USDE','USDS','TUSD','PYUSD','USDD','USD1','BUSD','FRAX','USDTB','BSC-USD','SUSDE','SUSDS','RLUSD','EURC','USD0','GHO','USDF','BUIDL','USYC','USDG','STETH','WSTETH','WETH','WBTC','CBBTC','WEETH','WBETH','JITOSOL','LBTC','BNSOL','RETH','METH','EZETH','MSOL','SOLVBTC','CLBTC','BTCB','RSETH','OSETH','WBT','STHYPE','KHYPE','XAUT','PAXG','FIGR_HELOC']);
+  const EXCL_NAME = /(wrapped|staked|bridged|liquid staking|restaked|binance-peg)/i;
+  const FALLBACK = ['BTC','ETH','XRP','BNB','SOL','DOGE','TRX','ADA','HYPE','LINK','XLM','SUI','BCH','AVAX','HBAR','LTC','TON','SHIB','XMR','DOT','UNI','PEPE','AAVE','ENA','NEAR','APT','ICP','ETC','ONDO','TAO'];
+
+  const $ = (id) => document.getElementById(id);
+  const nf = (v, d) => Number(v).toLocaleString('de-DE', { minimumFractionDigits: d, maximumFractionDigits: d });
+  const dec = (p) => { const a = Math.abs(p); if (a >= 100) return 2; if (a >= 1) return 3; if (!a) return 2; return Math.min(10, Math.max(4, -Math.floor(Math.log10(a)) + 3)); };
+  const money = (p, d) => (p == null || !isFinite(p)) ? '–' : `${nf(p, d == null ? dec(p) : d)} ${SIGN[cfg.cur]}`;
+  const pct = (c) => (c == null || !isFinite(c)) ? '' : `${c >= 0 ? '+' : ''}${nf(c, 2)} %`;
+
+  // ---------- Netz ----------
+  async function getJson(url, ms = 8000) {
+    const ctl = new AbortController();
+    const t = setTimeout(() => ctl.abort(), ms);
+    try {
+      const r = await fetch(url, { signal: ctl.signal, cache: 'no-store' });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      return await r.json();
+    } finally { clearTimeout(t); }
+  }
+
+  function sparkSvg(prices, color, width) {
+    if (!prices || prices.length < 2) return '';
+    const step = Math.max(1, Math.floor(prices.length / 60));
+    const pts = prices.filter((_, i) => i % step === 0 || i === prices.length - 1);
+    const hi = Math.max(...pts), lo = Math.min(...pts), rg = hi - lo || 1;
+    const d = pts.map((p, i) => `${i ? 'L' : 'M'}${(i / (pts.length - 1) * 300).toFixed(1)},${(76 - (p - lo) / rg * 72).toFixed(1)}`).join(' ');
+    return `<svg viewBox="0 0 300 80" preserveAspectRatio="none"><path d="${d}" fill="none" stroke="${color}" stroke-width="${width}" vector-effect="non-scaling-stroke" stroke-linejoin="round"/></svg>`;
+  }
+
+  async function fromCoinGecko() {
+    const list = await getJson(`https://api.coingecko.com/api/v3/coins/markets?vs_currency=${cfg.cur}&order=market_cap_desc&per_page=80&page=1&sparkline=true&price_change_percentage=24h`);
+    const coins = list
+      .filter((c) => c && c.symbol && !EXCLUDE.has(c.symbol.toUpperCase()) && !EXCL_NAME.test(c.name || ''))
+      .slice(0, 30)
+      .map((c, i) => ({
+        symbol: c.symbol.toUpperCase(), name: c.name, rank: i + 1, price: c.current_price,
+        change: c.price_change_percentage_24h, high: c.high_24h, low: c.low_24h,
+        spark: c.sparkline_in_7d && c.sparkline_in_7d.price,
+      }));
+    if (!coins.length) throw new Error('leer');
+    return { coins, source: 'CoinGecko' };
+  }
+
+  async function fromBinance(prev) {
+    const rows = await getJson('https://data-api.binance.vision/api/v3/ticker/24hr?type=MINI');
+    const map = new Map(rows.map((r) => [r.symbol, r]));
+    const eur = map.get('EURUSDT');
+    const fx = cfg.cur === 'usd' ? 1 : (eur ? 1 / +eur.lastPrice : null);
+    if (!fx) throw new Error('kein Wechselkurs');
+    const base = prev && prev.length ? prev : FALLBACK.map((s, i) => ({ symbol: s, name: s, rank: i + 1 }));
+    const coins = base.map((c) => {
+      const direct = cfg.cur === 'eur' ? map.get(`${c.symbol}EUR`) : null;
+      const r = direct || map.get(`${c.symbol}USDT`);
+      if (!r) return null;
+      const k = direct ? 1 : fx, last = +r.lastPrice, open = +r.openPrice;
+      return { ...c, price: last * k, change: open ? (last / open - 1) * 100 : null, high: +r.highPrice * k, low: +r.lowPrice * k };
+    }).filter(Boolean);
+    return { coins, source: 'Binance' };
+  }
+
+  // ---------- Zustand ----------
+  let coins = [];
+  let lastOk = 0;
+  let source = '';
+  let net = { height: null, fee: null };
+  let idx = 0;
+
+  async function refresh() {
+    try {
+      let res;
+      try { res = await fromCoinGecko(); } catch (e) { res = await fromBinance(coins); }
+      // fehlende Sparklines aus der vorherigen Runde übernehmen
+      const old = new Map(coins.map((c) => [c.symbol, c.spark]));
+      res.coins.forEach((c) => { if (!c.spark) c.spark = old.get(c.symbol); });
+      coins = res.coins; source = res.source; lastOk = Date.now();
+    } catch (e) { console.warn('Kurse:', e); }
+    try {
+      const [h, f] = await Promise.allSettled([
+        getJson('https://mempool.space/api/blocks/tip/height').catch(() => getJson('https://blockstream.info/api/blocks/tip/height')),
+        getJson('https://mempool.space/api/v1/fees/recommended'),
+      ]);
+      if (h.status === 'fulfilled') net.height = h.value;
+      if (f.status === 'fulfilled') net.fee = f.value.fastestFee;
+    } catch (e) { console.warn('Netzwerk:', e); }
+    renderTop();
+  }
+
+  function renderTop() {
+    const btc = coins.find((c) => c.symbol === 'BTC');
+    $('pair').textContent = `BTC/${cfg.cur.toUpperCase()}`;
+    $('satsLab').textContent = `SATS PRO ${SIGN[cfg.cur]}`;
+    if (btc) {
+      $('price').textContent = money(btc.price, 0);
+      const up = btc.change == null || btc.change >= 0;
+      $('chg').textContent = pct(btc.change);
+      $('chg').className = `chg ${up ? 'up' : 'down'}`;
+      $('range').textContent = btc.high ? `H ${money(btc.high, 0)}  ·  T ${money(btc.low, 0)}` : '';
+      $('sats').textContent = btc.price ? nf(1e8 / btc.price, 0) : '–';
+      if (btc.spark) $('btcSpark').innerHTML = sparkSvg(btc.spark, '#f7931a', 2);
+    }
+    $('height').textContent = net.height ? nf(net.height, 0) : '–';
+    $('fee').textContent = net.fee ? `${net.fee} sat/vB` : '–';
+    status();
+  }
+
+  function status() {
+    const age = Date.now() - lastOk;
+    const dot = $('dot');
+    if (!lastOk) { dot.className = 'dot err'; $('status').textContent = 'Keine Verbindung – neuer Versuch läuft'; return; }
+    dot.className = age > 180000 ? 'dot stale' : 'dot';
+    const t = new Date(lastOk).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
+    $('status').textContent = `${source} · aktualisiert ${t}${age > 180000 ? ' · Verbindung gestört' : ''}`;
+  }
+
+  function showTicker() {
+    const list = coins.filter((c) => c.symbol !== 'BTC').slice(0, cfg.n - 1);
+    if (!list.length) return;
+    idx %= list.length;
+    const c = list[idx];
+    const up = c.change == null || c.change >= 0;
+    $('tkRank').textContent = `#${c.rank}`;
+    $('tkSym').textContent = c.symbol;
+    $('tkName').textContent = c.name;
+    $('tkPrice').textContent = money(c.price);
+    $('tkChg').textContent = `${pct(c.change)} · 24h`;
+    $('tkChg').className = `tk-chg ${up ? 'up' : 'down'}`;
+    $('tkSpark').innerHTML = sparkSvg(c.spark, up ? '#26a69a' : '#ef5350', 3);
+    idx += 1;
+  }
+
+  let tickTimer = null;
+  function startTicker() {
+    clearInterval(tickTimer);
+    showTicker();
+    tickTimer = setInterval(() => {
+      const el = $('ticker');
+      el.classList.add('fade');
+      setTimeout(() => { showTicker(); el.classList.remove('fade'); }, 450);
+    }, cfg.t * 1000);
+  }
+
+  function clockTick() {
+    const now = new Date();
+    $('clock').textContent = now.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
+    $('date').textContent = now.toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric' });
+    status();
+  }
+
+  // ---------- Bildschirm wach halten ----------
+  let lock = null;
+  async function keepAwake() {
+    try { if ('wakeLock' in navigator && document.visibilityState === 'visible') lock = await navigator.wakeLock.request('screen'); } catch (e) { /* nicht unterstützt */ }
+  }
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { keepAwake(); refresh(); } });
+
+  // ---------- Einstellungen-Dialog ----------
+  function paintOpts() {
+    document.querySelectorAll('.opts').forEach((g) => {
+      g.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(String(cfg[g.dataset.key]) === b.dataset.v)));
+    });
+  }
+  document.querySelectorAll('.opts').forEach((g) => g.addEventListener('click', (e) => {
+    const b = e.target.closest('button'); if (!b) return;
+    const k = g.dataset.key; const v = k === 'cur' ? b.dataset.v : +b.dataset.v;
+    const curChanged = k === 'cur' && v !== cfg.cur;
+    cfg[k] = v; store.set({ cur: cfg.cur, t: cfg.t, n: cfg.n }); paintOpts();
+    if (curChanged) { coins = []; refresh().then(startTicker); } else startTicker();
+  }));
+  $('cfgBtn').addEventListener('click', () => { paintOpts(); $('cfg').classList.add('open'); keepAwake(); });
+  $('cfgClose').addEventListener('click', () => $('cfg').classList.remove('open'));
+  $('cfg').addEventListener('click', (e) => { if (e.target.id === 'cfg') $('cfg').classList.remove('open'); });
+  $('fsBtn').addEventListener('click', async () => {
+    try { if (!document.fullscreenElement) await document.documentElement.requestFullscreen(); else await document.exitFullscreen(); } catch (e) { /* nicht erlaubt */ }
+    keepAwake();
+  });
+  document.addEventListener('click', keepAwake, { once: true });
+
+  // ---------- Start ----------
+  clockTick();
+  setInterval(clockTick, 1000);
+  keepAwake();
+  refresh().then(startTicker);
+  setInterval(refresh, 60000);
+  // alle 6 Stunden neu laden (gegen Speicherlecks im Dauerbetrieb)
+  setTimeout(() => location.reload(), 6 * 3600 * 1000);
+}
+</script>
+</body>
+</html>
